@@ -116,7 +116,7 @@ final class Archive
         }
         $completed = $order->get_date_completed();
         self::quietly($order, self::effectiveStatus($order), __('Restored from the archive by Shelvane.', 'shelvane'), $manual);
-        if ($completed !== null && $order->get_date_completed() != $completed) {
+        if ($completed !== null && $order->get_date_completed()?->getTimestamp() !== $completed->getTimestamp()) {
             // WooCommerce stamps "now" on every move into completed; the order was completed back then.
             $order->set_date_completed($completed->getTimestamp());
             $order->save();
