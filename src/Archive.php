@@ -1,7 +1,7 @@
 <?php
 /**
- * The Archived order status: registration, the stored previous status, silent status changes, what reports and
- * the customer see, and the batched auto-archive and restore-all jobs.
+ * The Archived order statuses (one per archivable status): registration, the status lists WooCommerce reads, silent
+ * status writes, what reports and the customer see, the batched jobs, the 0.1.0 migration and the deactivation restore.
  *
  * existing-checked: woocommerce ListTable::set_status_args and WC_Admin_List_Table_Orders::query_filters - both
  * already leave out statuses registered with show_in_admin_all_list false, so the "All" view needs no code here.
@@ -13,6 +13,10 @@ declare(strict_types=1);
 
 namespace Shelvane;
 
+use Automattic\WooCommerce\Caches\OrderCache;
+use Automattic\WooCommerce\Caches\OrderCountCache;
+use Automattic\WooCommerce\Internal\DataStores\Orders\OrdersTableDataStore;
+use Automattic\WooCommerce\Utilities\OrderUtil;
 use WC_Order;
 
 defined('ABSPATH') || exit;
@@ -23,16 +27,28 @@ final class Archive
     public const BATCH_HOOK = 'shelvane_batch';
     public const GROUP      = 'shelvane';
 
+    /** Data version: 0.1.1 split the one 0.1.0 status by the status the order came from. */
+    private const DB        = '0.1.1';
+    private const DB_OPTION = 'shelvane_db';
+
     public static function register(): void
     {
+        if (get_option(self::DB_OPTION) !== self::DB) {
+            self::migrate();
+        }
+
         add_action('init', [self::class, 'registerStatus']);
         add_filter('wc_order_statuses', [self::class, 'addStatus']);
         add_action('woocommerce_order_status_changed', [self::class, 'rememberFrom'], 5, 4);
 
-        // Reports and payment checks read the status the order had before it was archived.
+        // Wherever WooCommerce lists a status, the archive status of that status counts the same.
+        add_filter('woocommerce_order_is_paid_statuses', [self::class, 'withTwins']);
+        add_filter('woocommerce_reports_order_statuses', [self::class, 'withTwins']);
+        add_filter('woocommerce_reports_get_order_report_data_args', [self::class, 'reportArgs']);
+
+        // Analytics stores the status the order had before it was archived.
         add_filter('woocommerce_analytics_update_order_stats_data', [self::class, 'statsData'], 10, 2);
         add_action('woocommerce_analytics_update_order_stats', [self::class, 'refundStats']);
-        add_filter('woocommerce_order_is_paid', [self::class, 'isPaid'], 10, 2);
         add_filter('woocommerce_order_is_download_permitted', [self::class, 'downloadPermitted'], 10, 2);
 
         // The customer sees the status the order had, not "Archived".
@@ -47,18 +63,21 @@ final class Archive
 
     public static function registerStatus(): void
     {
-        register_post_status(
-            'wc-' . Selection::STATUS,
-            [
-                'label'                     => _x('Archived', 'Order status', 'shelvane'),
-                'public'                    => false,
-                'exclude_from_search'       => false,
-                'show_in_admin_all_list'    => false,
-                'show_in_admin_status_list' => true,
-                /* translators: %s: number of orders */
-                'label_count'               => _n_noop('Archived <span class="count">(%s)</span>', 'Archived <span class="count">(%s)</span>', 'shelvane'),
-            ]
-        );
+        foreach (Selection::TWINS as $twin) {
+            register_post_status(
+                'wc-' . $twin,
+                [
+                    'label'                     => _x('Archived', 'Order status', 'shelvane'),
+                    'public'                    => false,
+                    'exclude_from_search'       => false,
+                    'show_in_admin_all_list'    => false,
+                    // One "Archived" view lists all three; Admin sums the count and widens the query.
+                    'show_in_admin_status_list' => $twin === Selection::STATUS,
+                    /* translators: %s: number of orders */
+                    'label_count'               => _n_noop('Archived <span class="count">(%s)</span>', 'Archived <span class="count">(%s)</span>', 'shelvane'),
+                ]
+            );
+        }
     }
 
     /**
@@ -67,23 +86,60 @@ final class Archive
      */
     public static function addStatus(array $statuses): array
     {
-        $statuses['wc-' . Selection::STATUS] = _x('Archived', 'Order status', 'shelvane');
+        foreach (Selection::TWINS as $twin) {
+            $statuses['wc-' . $twin] = _x('Archived', 'Order status', 'shelvane');
+        }
         return $statuses;
     }
 
     /**
-     * Keeps the previous status on any way into Archived (bulk action, order screen, REST, auto-archive) and drops
-     * it on the way out.
+     * @param mixed $statuses Status list; legacy Reports pass false for "any status", which must stay false.
+     * @return mixed
+     */
+    public static function withTwins(mixed $statuses): mixed
+    {
+        return is_array($statuses) ? Selection::withTwins($statuses) : $statuses;
+    }
+
+    /**
+     * Legacy Reports: refunds are selected by their parent's status, which only this filter reaches.
+     *
+     * @param mixed $args Report query arguments.
+     * @return mixed
+     */
+    public static function reportArgs(mixed $args): mixed
+    {
+        if (is_array($args)) {
+            foreach (['order_status', 'parent_order_status'] as $key) {
+                if (! empty($args[$key]) && is_array($args[$key])) {
+                    $args[$key] = Selection::withTwins($args[$key]);
+                }
+            }
+        }
+        return $args;
+    }
+
+    /**
+     * Status changes Shelvane did not make (the order screen, REST, the opt-in hook path): an archive status that
+     * does not match the order's status is corrected, a move in from a status with no archive status of its own
+     * keeps that status in meta, and a move out drops it.
      */
     public static function rememberFrom(mixed $id, mixed $from, mixed $to, mixed $order): void
     {
         if (! $order instanceof WC_Order || $from === $to) {
             return;
         }
-        if ($to === Selection::STATUS) {
-            $order->update_meta_data(Selection::FROM_META, (string) $from);
-            $order->save_meta_data();
-        } elseif ($from === Selection::STATUS) {
+        $from = (string) $from;
+        $to   = (string) $to;
+        if (Selection::isTwin($to)) {
+            $right = Selection::isTwin($from) ? $from : Selection::twinFor($from);
+            if ($right === null) {
+                $order->update_meta_data(Selection::FROM_META, $from);
+                $order->save_meta_data();
+            } elseif ($right !== $to) {
+                self::write([$order->get_id() => $right], '', false, false);
+            }
+        } elseif (Selection::isTwin($from)) {
             $order->delete_meta_data(Selection::FROM_META);
             $order->save_meta_data();
         }
@@ -92,30 +148,43 @@ final class Archive
     /** The status an archived order counts as; the real status for any other order. */
     public static function effectiveStatus(WC_Order $order): string
     {
-        if (! $order->has_status(Selection::STATUS)) {
-            return $order->get_status();
+        $status = $order->get_status();
+        if (! Selection::isTwin($status)) {
+            return $status;
         }
-        return Selection::restoreTo((string) $order->get_meta(Selection::FROM_META), array_keys(wc_get_order_statuses()));
+        return Selection::restoreTo((string) $order->get_meta(Selection::FROM_META), array_keys(wc_get_order_statuses()), $status);
     }
 
+    /** Archives one order. The order object passed in is stale afterwards: load it again to read the new status. */
     public static function archive(WC_Order $order, bool $manual): bool
     {
-        if (! in_array($order->get_status(), Selection::ARCHIVABLE, true)) {
+        $twin = Selection::twinFor($order->get_status());
+        if ($twin === null) {
             return false;
         }
-        // Stored before the save, so a stats sync running inside the save already reads it.
-        $order->update_meta_data(Selection::FROM_META, $order->get_status());
-        self::quietly($order, Selection::STATUS, __('Archived by Shelvane.', 'shelvane'), $manual);
+        $note = __('Archived by Shelvane.', 'shelvane');
+        if (self::fireHooks($order)) {
+            self::quietly($order, $twin, $note, $manual);
+        } else {
+            self::write([$order->get_id() => $twin], $note, $manual, false);
+        }
         return true;
     }
 
+    /** Restores one order. The order object passed in is stale afterwards: load it again to read the new status. */
     public static function restore(WC_Order $order, bool $manual): bool
     {
-        if (! $order->has_status(Selection::STATUS)) {
+        if (! Selection::isTwin($order->get_status())) {
             return false;
         }
+        $to   = self::effectiveStatus($order);
+        $note = __('Restored from the archive by Shelvane.', 'shelvane');
+        if (! self::fireHooks($order)) {
+            self::write([$order->get_id() => $to], $note, $manual, true);
+            return true;
+        }
         $completed = $order->get_date_completed();
-        self::quietly($order, self::effectiveStatus($order), __('Restored from the archive by Shelvane.', 'shelvane'), $manual);
+        self::quietly($order, $to, $note, $manual);
         if ($completed !== null && $order->get_date_completed()?->getTimestamp() !== $completed->getTimestamp()) {
             // WooCommerce stamps "now" on every move into completed; the order was completed back then.
             $order->set_date_completed($completed->getTimestamp());
@@ -125,8 +194,17 @@ final class Archive
     }
 
     /**
-     * Changes the status with no email: WooCommerce's own transactional mail is unhooked for the two status actions
-     * this change fires (sent or deferred alike), and any wp_mail() during the save is refused.
+     * By default archive and restore are not status changes for other code: no status hooks, no order save, so no
+     * webhook, ERP sync, stock or mail reacts. Return true to make them ordinary (mail-free) status changes.
+     */
+    private static function fireHooks(WC_Order $order): bool
+    {
+        return (bool) apply_filters('shelvane/fire_status_hooks', false, $order);
+    }
+
+    /**
+     * The opt-in path: a real status change with no email. WooCommerce's own transactional mail is unhooked for the
+     * two status actions this change fires (sent or deferred alike), and any wp_mail() during the save is refused.
      */
     private static function quietly(WC_Order $order, string $to, string $note, bool $manual): void
     {
@@ -155,6 +233,195 @@ final class Archive
     }
 
     /**
+     * Writes new statuses straight to the order tables (HPOS and posts, so the sync copy stays equal), adds the order
+     * note and clears the caches that hold order objects and status counts. Nothing else changes: no modified date,
+     * no hooks, and the wc_order_stats row keeps the status the order had.
+     *
+     * @param array<int, string> $targets Order id to new status, without wc-.
+     */
+    public static function write(array $targets, string $note, bool $manual, bool $dropFrom): void
+    {
+        global $wpdb;
+        if ($targets === []) {
+            return;
+        }
+        $orders = self::ordersTable();
+        $byTo   = [];
+        foreach ($targets as $id => $to) {
+            $byTo['wc-' . Selection::unprefix($to)][] = (int) $id;
+        }
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- $in is a list of ints, $rows are prepared rows; caches are cleared below.
+        foreach ($byTo as $status => $ids) {
+            $in = implode(',', $ids);
+            if ($orders !== null) {
+                $wpdb->query($wpdb->prepare("UPDATE %i SET status = %s WHERE type = 'shop_order' AND id IN ($in)", $orders, $status));
+            }
+            $wpdb->query($wpdb->prepare("UPDATE %i SET post_status = %s WHERE post_type = 'shop_order' AND ID IN ($in)", $wpdb->posts, $status));
+        }
+        $ids = array_map('intval', array_keys($targets));
+        $in  = implode(',', $ids);
+        if ($dropFrom) {
+            if ($orders !== null) {
+                $wpdb->query($wpdb->prepare("DELETE FROM %i WHERE meta_key = %s AND order_id IN ($in)", $orders . '_meta', Selection::FROM_META));
+            }
+            $wpdb->query($wpdb->prepare("DELETE FROM %i WHERE meta_key = %s AND post_id IN ($in)", $wpdb->postmeta, Selection::FROM_META));
+        }
+        if ($note !== '') {
+            $user   = $manual ? wp_get_current_user() : null;
+            $author = $user !== null && $user->exists() ? $user->display_name : 'WooCommerce';
+            $email  = $user !== null && $user->exists() ? $user->user_email : 'woocommerce@' . (string) wp_parse_url(home_url(), PHP_URL_HOST);
+            $rows   = [];
+            foreach ($ids as $id) {
+                $rows[] = $wpdb->prepare('(%d, %s, %s, %s, %s, %s, %s, %s, %s)', $id, $author, $email, current_time('mysql'), current_time('mysql', true), $note, '1', 'WooCommerce', 'order_note');
+            }
+            $wpdb->query("INSERT INTO {$wpdb->comments} (comment_post_ID, comment_author, comment_author_email, comment_date, comment_date_gmt, comment_content, comment_approved, comment_agent, comment_type) VALUES " . implode(',', $rows));
+            wp_cache_set_comments_last_changed();
+            delete_transient('wc_count_comments');
+        }
+        // phpcs:enable
+        self::flush($ids);
+    }
+
+    /** @param array<int> $ids Order ids. */
+    private static function flush(array $ids): void
+    {
+        foreach ($ids as $id) {
+            clean_post_cache($id);
+        }
+        if (function_exists('wc_get_container')) {
+            $container = wc_get_container();
+            if (class_exists(OrderCache::class)) {
+                $cache = $container->get(OrderCache::class);
+                foreach ($ids as $id) {
+                    $cache->remove($id);
+                }
+            }
+            if (class_exists(OrdersTableDataStore::class)) {
+                $container->get(OrdersTableDataStore::class)->clear_cached_data($ids);
+            }
+        }
+        if (class_exists(OrderCountCache::class)) {
+            (new OrderCountCache())->flush('shop_order');
+        }
+        wp_cache_delete(_count_posts_cache_key('shop_order'), 'counts');
+        wp_cache_delete(_count_posts_cache_key('shop_order', 'readable'), 'counts');
+    }
+
+    /** The HPOS orders table when it exists (written whenever it does, so a synced copy keeps up), else null. */
+    private static function ordersTable(): ?string
+    {
+        global $wpdb;
+        static $tables = [];
+        $name = $wpdb->prefix . 'wc_orders';
+        if (! array_key_exists($name, $tables)) {
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- one schema lookup per site and request.
+            $tables[$name] = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($name))) === $name ? $name : null;
+        }
+        return $tables[$name];
+    }
+
+    /** Whether HPOS holds the orders; read from the option so it also works while WooCommerce is inactive. */
+    private static function hpos(): bool
+    {
+        return class_exists(OrderUtil::class)
+            ? OrderUtil::custom_orders_table_usage_is_enabled()
+            : get_option('woocommerce_custom_orders_table_enabled') === 'yes' && self::ordersTable() !== null;
+    }
+
+    /**
+     * Up to SQL_LIMIT orders in the given statuses from the table that holds the orders, with the stored previous
+     * status, oldest first.
+     *
+     * @param array<string> $statuses Statuses with wc-.
+     * @param array<string> $from     Only orders whose stored previous status is one of these; empty for any.
+     * @return array<int, array{status: string, from: string}>
+     */
+    private static function page(array $statuses, array $from = []): array
+    {
+        global $wpdb;
+        $hpos  = self::hpos();
+        $sIn   = implode(',', array_fill(0, count($statuses), '%s'));
+        $join  = $from === [] ? 'LEFT JOIN' : 'INNER JOIN';
+        $fIn   = $from === [] ? '' : ' AND m.meta_value IN (' . implode(',', array_fill(0, count($from), '%s')) . ')';
+        $sql   = $hpos
+            ? "SELECT o.id AS id, o.status AS status, m.meta_value AS from_status FROM %i o $join %i m ON m.order_id = o.id AND m.meta_key = %s$fIn WHERE o.type = 'shop_order' AND o.status IN ($sIn) ORDER BY o.id LIMIT %d"
+            : "SELECT o.ID AS id, o.post_status AS status, m.meta_value AS from_status FROM %i o $join %i m ON m.post_id = o.ID AND m.meta_key = %s$fIn WHERE o.post_type = 'shop_order' AND o.post_status IN ($sIn) ORDER BY o.ID LIMIT %d";
+        $args  = $hpos ? [$wpdb->prefix . 'wc_orders', $wpdb->prefix . 'wc_orders_meta'] : [$wpdb->posts, $wpdb->postmeta];
+        $args  = [...$args, Selection::FROM_META, ...$from, ...$statuses, Selection::SQL_LIMIT];
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- only placeholders and fixed SQL keywords are interpolated.
+        $rows  = (array) $wpdb->get_results($wpdb->prepare($sql, $args), ARRAY_A);
+        $page  = [];
+        foreach ($rows as $row) {
+            $page[(int) $row['id']] = ['status' => (string) $row['status'], 'from' => (string) ($row['from_status'] ?? '')];
+        }
+        return $page;
+    }
+
+    /**
+     * Restores every archived order of this site in SQL batches of SQL_LIMIT, with no hooks: used on deactivation,
+     * when WooCommerce would otherwise stop listing them. Returns the number of orders restored.
+     */
+    public static function restoreEverything(): int
+    {
+        $registered = array_keys(function_exists('wc_get_order_statuses') ? wc_get_order_statuses() : []);
+        $registered = array_merge($registered, ['wc-pending', 'wc-processing', 'wc-on-hold', 'wc-completed', 'wc-cancelled', 'wc-refunded', 'wc-failed']);
+        $statuses   = array_map(static fn(string $t): string => 'wc-' . $t, array_values(Selection::TWINS));
+        $note       = __('Restored from the archive by Shelvane when the plugin was deactivated.', 'shelvane');
+        $done       = 0;
+        $last       = null;
+        while (($page = self::page($statuses)) !== []) {
+            if (array_key_first($page) === $last) {
+                break; // A batch that changed nothing would repeat forever.
+            }
+            $last    = array_key_first($page);
+            $targets = [];
+            foreach ($page as $id => $row) {
+                $targets[$id] = Selection::restoreTo($row['from'], $registered, $row['status']);
+            }
+            self::write($targets, $note, false, true);
+            $done += count($targets);
+        }
+        return $done;
+    }
+
+    /** How many orders are archived now, from WooCommerce's cached status counts. */
+    public static function count(): int
+    {
+        $counts = class_exists(OrderUtil::class) ? OrderUtil::get_count_for_type('shop_order') : [];
+        $total  = 0;
+        foreach (Selection::TWINS as $twin) {
+            $total += (int) ($counts['wc-' . $twin] ?? 0);
+        }
+        return $total;
+    }
+
+    /**
+     * 0.1.0 kept cancelled and refunded orders under wc-shelved, now the archive status of completed orders only.
+     * Moves them to their own archive status in SQL batches, then drops the cached totals that read paid statuses.
+     */
+    private static function migrate(): void
+    {
+        $last = null;
+        while (($page = self::page(['wc-' . Selection::STATUS], ['cancelled', 'refunded', 'wc-cancelled', 'wc-refunded'])) !== []) {
+            if (array_key_first($page) === $last) {
+                break;
+            }
+            $last    = array_key_first($page);
+            $targets = [];
+            foreach ($page as $id => $row) {
+                $targets[$id] = (string) Selection::twinFor($row['from']);
+            }
+            self::write($targets, '', false, false);
+        }
+        global $wpdb;
+        delete_metadata('user', 0, 'wc_money_spent_' . rtrim($wpdb->get_blog_prefix(), '_'), '', true);
+        if (class_exists(\WC_Cache_Helper::class)) {
+            \WC_Cache_Helper::get_transient_version('orders', true);
+        }
+        update_option(self::DB_OPTION, self::DB, false);
+    }
+
+    /**
      * Analytics stores the previous status for an archived order, so totals and status filters do not change.
      *
      * @param array<string, mixed> $data  Row for wc_order_stats.
@@ -163,7 +430,7 @@ final class Archive
      */
     public static function statsData(array $data, mixed $order): array
     {
-        if ($order instanceof WC_Order && $order->has_status(Selection::STATUS)) {
+        if ($order instanceof WC_Order && Selection::isTwin($order->get_status())) {
             $data['status'] = 'wc-' . self::effectiveStatus($order);
         }
         return $data;
@@ -171,31 +438,23 @@ final class Archive
 
     /**
      * A refund row takes its parent's status after the data filter has run, so a refund imported while the parent
-     * is archived would read wc-shelved. Rewrite it to the parent's previous status (one row, by primary key).
+     * is archived would read the archive status. Rewrite it to the parent's previous status (one row, by key).
      */
     public static function refundStats(mixed $id): void
     {
         global $wpdb;
         $refund = wc_get_order((int) $id);
         $parent = $refund instanceof \WC_Order_Refund ? wc_get_order($refund->get_parent_id()) : null;
-        if (! $parent instanceof WC_Order || ! $parent->has_status(Selection::STATUS)) {
+        if (! $parent instanceof WC_Order || ! Selection::isTwin($parent->get_status())) {
             return;
         }
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- WooCommerce writes this lookup table the same way.
         $wpdb->update($wpdb->prefix . 'wc_order_stats', ['status' => 'wc-' . self::effectiveStatus($parent)], ['order_id' => (int) $id], ['%s'], ['%d']);
     }
 
-    public static function isPaid(mixed $paid, mixed $order): bool
-    {
-        if ($order instanceof WC_Order && $order->has_status(Selection::STATUS)) {
-            return in_array(self::effectiveStatus($order), wc_get_is_paid_statuses(), true);
-        }
-        return (bool) $paid;
-    }
-
     public static function downloadPermitted(mixed $permitted, mixed $order): bool
     {
-        if ($order instanceof WC_Order && $order->has_status(Selection::STATUS)) {
+        if ($order instanceof WC_Order && Selection::isTwin($order->get_status())) {
             return self::effectiveStatus($order) === 'completed';
         }
         return (bool) $permitted;
@@ -213,11 +472,11 @@ final class Archive
     public static function detailsStatus(mixed $text, mixed $order): string
     {
         $text = (string) $text;
-        if (! $order instanceof WC_Order || ! $order->has_status(Selection::STATUS)) {
+        if (! $order instanceof WC_Order || ! Selection::isTwin($order->get_status())) {
             return $text;
         }
         return str_replace(
-            '<mark class="order-status">' . wc_get_order_status_name(Selection::STATUS) . '</mark>',
+            '<mark class="order-status">' . wc_get_order_status_name($order->get_status()) . '</mark>',
             '<mark class="order-status">' . esc_html(wc_get_order_status_name(self::effectiveStatus($order))) . '</mark>',
             $text
         );

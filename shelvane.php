@@ -3,7 +3,7 @@
  * Plugin Name:       Shelvane - Order Archive for WooCommerce
  * Plugin URI:        https://plogins.com/shelvane/
  * Description:       Archive old orders without deleting them: an Archived status kept out of the "All" orders view, bulk archive and restore, and an optional daily auto-archive.
- * Version:           0.1.0
+ * Version:           0.1.1
  * Requires at least: 6.5
  * Requires PHP:      8.1
  * Requires Plugins:  woocommerce
@@ -26,7 +26,7 @@ namespace Shelvane;
 
 defined('ABSPATH') || exit;
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 
 require_once __DIR__ . '/src/Selection.php';
 require_once __DIR__ . '/src/Archive.php';
@@ -48,11 +48,30 @@ add_action('plugins_loaded', static function (): void {
     }
 });
 
-// Archived orders stay archived; only the scheduled jobs stop.
-register_deactivation_hook(__FILE__, static function (): void {
-    if (function_exists('as_unschedule_all_actions')) {
-        as_unschedule_all_actions(Archive::DAILY_HOOK, [], Archive::GROUP);
-        as_unschedule_all_actions(Archive::BATCH_HOOK, ['archive'], Archive::GROUP);
-        as_unschedule_all_actions(Archive::BATCH_HOOK, ['restore'], Archive::GROUP);
+// WooCommerce does not list orders in a status it does not know, so deactivation puts every archived order back to
+// its previous status (SQL batches, no hooks) and turns auto-archive off. Reactivating archives nothing again.
+register_deactivation_hook(__FILE__, static function (bool $network_wide = false): void {
+    $run = static function (): void {
+        if (function_exists('wc_set_time_limit')) {
+            wc_set_time_limit(0);
+        }
+        Archive::restoreEverything();
+        update_option('shelvane_auto', 'no');
+        if (function_exists('as_unschedule_all_actions')) {
+            as_unschedule_all_actions(Archive::DAILY_HOOK, [], Archive::GROUP);
+            as_unschedule_all_actions(Archive::BATCH_HOOK, ['archive'], Archive::GROUP);
+            as_unschedule_all_actions(Archive::BATCH_HOOK, ['restore'], Archive::GROUP);
+        }
+    };
+    if (! is_multisite() || ! $network_wide) {
+        $run();
+        return;
+    }
+    for ($offset = 0; ($sites = get_sites(['fields' => 'ids', 'number' => 100, 'offset' => $offset])) !== []; $offset += 100) {
+        foreach ($sites as $site) {
+            switch_to_blog((int) $site);
+            $run();
+            restore_current_blog();
+        }
     }
 });
