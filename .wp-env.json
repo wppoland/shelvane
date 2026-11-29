@@ -1,0 +1,15 @@
+{
+    "core": null,
+    "phpVersion": "8.1",
+    "port": 8998,
+    "testsPort": 8988,
+    "plugins": [
+        "https://downloads.wordpress.org/plugin/woocommerce.zip",
+        "."
+    ],
+    "config": {
+        "WP_DEBUG": true,
+        "WP_DEBUG_LOG": true,
+        "WP_DEBUG_DISPLAY": false
+    }
+}

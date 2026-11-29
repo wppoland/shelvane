@@ -1,0 +1,29 @@
+{
+  "$schema": "https://playground.wordpress.net/blueprint-schema.json",
+  "meta": {
+    "title": "Shelvane - Order Archive for WooCommerce, Live Preview",
+    "author": "WPPoland"
+  },
+  "landingPage": "/wp-admin/admin.php?page=wc-orders",
+  "preferredVersions": {
+    "php": "8.2",
+    "wp": "latest"
+  },
+  "login": true,
+  "steps": [
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "wordpress.org/plugins",
+        "slug": "woocommerce"
+      },
+      "options": {
+        "activate": true
+      }
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php require '/wordpress/wp-load.php';\ndelete_transient('_wc_activation_redirect');\nupdate_option('woocommerce_onboarding_profile', array('skipped'=>true, 'completed'=>true));\nif (class_exists('WC_Product_Simple') && ! get_option('shelvane_demo_seeded')) {\n  $p = new WC_Product_Simple(); $p->set_name('Matte Ceramic Mug'); $p->set_regular_price('14.00'); $p->set_status('publish'); $p->save();\n  foreach (array(array('Anna', 'Nowak', 'completed', 700), array('Ewa', 'Lis', 'completed', 500), array('Tom', 'Baker', 'cancelled', 450), array('Lena', 'Fischer', 'processing', 2), array('Kasia', 'Mazur', 'completed', 4)) as $row) {\n    $o = wc_create_order(); $o->add_product($p, 1);\n    $o->set_address(array('first_name' => $row[0], 'last_name' => $row[1], 'email' => strtolower($row[0]) . '@example.com'), 'billing');\n    $o->calculate_totals(); $o->set_date_created(time() - $row[3] * DAY_IN_SECONDS); $o->save(); $o->update_status($row[2]);\n  }\n  update_option('shelvane_demo_seeded', 1);\n}"
+    }
+  ]
+}

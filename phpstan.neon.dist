@@ -1,0 +1,15 @@
+includes:
+    - vendor/szepeviktor/phpstan-wordpress/extension.neon
+
+parameters:
+    level: 6
+    paths:
+        - shelvane.php
+        - src
+    bootstrapFiles:
+        - vendor/php-stubs/woocommerce-stubs/woocommerce-stubs.php
+    treatPhpDocTypesAsCertain: false
+    ignoreErrors:
+        # Action Scheduler ships inside WooCommerce; the WooCommerce stubs leave it out.
+        - '#Function as_[a-z_]+ not found#'
+        - '#unknown class ActionScheduler_Store#'
