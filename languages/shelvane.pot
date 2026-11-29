@@ -2,14 +2,14 @@
 # This file is distributed under the GPL-2.0-or-later.
 msgid ""
 msgstr ""
-"Project-Id-Version: Shelvane - Order Archive for WooCommerce 0.1.1\n"
+"Project-Id-Version: Shelvane - Order Archive for WooCommerce 0.1.2\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/shelvane\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-11-29T13:30:45+00:00\n"
+"POT-Creation-Date: 2026-11-29T17:59:22+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: shelvane\n"
@@ -40,23 +40,23 @@ msgid "https://plogins.com/"
 msgstr ""
 
 #. translators: %s: number of orders
-#: src/Admin.php:139
+#: src/Admin.php:159
 #, php-format
 msgid "Deactivating restores %s archived order to its previous status."
 msgid_plural "Deactivating restores %s archived orders to their previous status."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Admin.php:150
+#: src/Admin.php:170
 msgid "Archive"
 msgstr ""
 
-#: src/Admin.php:151
+#: src/Admin.php:171
 msgid "Restore from the archive"
 msgstr ""
 
 #. translators: %s: number of orders
-#: src/Admin.php:198
+#: src/Admin.php:218
 #, php-format
 msgid "%s order archived."
 msgid_plural "%s orders archived."
@@ -64,7 +64,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s: number of orders
-#: src/Admin.php:201
+#: src/Admin.php:221
 #, php-format
 msgid "%s order skipped: only completed, cancelled and refunded orders can be archived."
 msgid_plural "%s orders skipped: only completed, cancelled and refunded orders can be archived."
@@ -72,7 +72,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s: number of orders
-#: src/Admin.php:206
+#: src/Admin.php:226
 #, php-format
 msgid "%s order restored to its previous status."
 msgid_plural "%s orders restored to their previous status."
@@ -80,117 +80,117 @@ msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %s: number of orders
-#: src/Admin.php:209
+#: src/Admin.php:229
 #, php-format
 msgid "%s order skipped because it is not archived."
 msgid_plural "%s orders skipped because they are not archived."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Admin.php:213
+#: src/Admin.php:233
 msgid "Restoring every archived order in the background, 200 at a time. Auto-archive is now off."
 msgstr ""
 
-#: src/Admin.php:227
-#: src/Admin.php:244
+#: src/Admin.php:247
+#: src/Admin.php:264
 msgid "Order archive"
 msgstr ""
 
 #. translators: %s: link to the Archived orders view
-#: src/Admin.php:249
+#: src/Admin.php:269
 #, php-format
 msgid "Archived orders keep every detail and stay in Analytics with the status they had. They are left out of the \"All\" view and listed under %s. To archive by hand, select orders and pick \"Archive\" in Bulk actions."
 msgstr ""
 
-#: src/Admin.php:250
+#: src/Admin.php:270
 msgid "Archived"
 msgstr ""
 
-#: src/Admin.php:254
+#: src/Admin.php:274
 msgid "Auto-archive"
 msgstr ""
 
-#: src/Admin.php:255
+#: src/Admin.php:275
 msgid "Archive old orders automatically once a day"
 msgstr ""
 
-#: src/Admin.php:261
+#: src/Admin.php:281
 msgid "Older than (days)"
 msgstr ""
 
-#: src/Admin.php:262
+#: src/Admin.php:282
 msgid "Counted from the date the order was placed. At least 30."
 msgstr ""
 
-#: src/Admin.php:270
+#: src/Admin.php:290
 msgid "Statuses to archive"
 msgstr ""
 
-#: src/Admin.php:271
+#: src/Admin.php:291
 msgid "Only these statuses are archived automatically."
 msgstr ""
 
-#: src/Admin.php:278
+#: src/Admin.php:298
 msgctxt "Order status"
 msgid "Completed"
 msgstr ""
 
-#: src/Admin.php:279
+#: src/Admin.php:299
 msgctxt "Order status"
 msgid "Cancelled"
 msgstr ""
 
-#: src/Admin.php:280
+#: src/Admin.php:300
 msgctxt "Order status"
 msgid "Refunded"
 msgstr ""
 
-#: src/Admin.php:285
+#: src/Admin.php:305
 msgid "Before you remove the plugin"
 msgstr ""
 
-#: src/Admin.php:288
+#: src/Admin.php:308
 msgid "Deactivating Shelvane restores every archived order to its previous status and turns auto-archive off; reactivating it archives nothing again. To restore them without deactivating, use this button."
 msgstr ""
 
-#: src/Admin.php:289
+#: src/Admin.php:309
 msgid "Restore every archived order"
 msgstr ""
 
-#: src/Admin.php:299
+#: src/Admin.php:319
 msgid "You are not allowed to do this."
 msgstr ""
 
-#: src/Admin.php:318
+#: src/Admin.php:338
 msgid "Settings"
 msgstr ""
 
-#: src/Admin.php:319
+#: src/Admin.php:339
 msgid "Archived orders"
 msgstr ""
 
-#: src/Archive.php:70
-#: src/Archive.php:90
+#: src/Archive.php:74
+#: src/Archive.php:94
 msgctxt "Order status"
 msgid "Archived"
 msgstr ""
 
 #. translators: %s: number of orders
-#: src/Archive.php:77
+#: src/Archive.php:81
 #, php-format
 msgid "Archived <span class=\"count\">(%s)</span>"
 msgid_plural "Archived <span class=\"count\">(%s)</span>"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Archive.php:165
+#: src/Archive.php:181
 msgid "Archived by Shelvane."
 msgstr ""
 
-#: src/Archive.php:181
+#: src/Archive.php:197
 msgid "Restored from the archive by Shelvane."
 msgstr ""
 
-#: src/Archive.php:369
+#: src/Archive.php:385
 msgid "Restored from the archive by Shelvane when the plugin was deactivated."
 msgstr ""

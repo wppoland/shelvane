@@ -4,7 +4,7 @@ Tags: woocommerce, orders, archive, order status, order management
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.1.1
+Stable tag: 0.1.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -38,6 +38,13 @@ An archived order counts everywhere exactly as the status it was archived from. 
 
 * **WooCommerce Analytics** stores an archived order with the status it had before. Totals and the status filters do not change when you archive or restore, refunds of an archived order included.
 * **The legacy Reports screen**, the dashboard widget, the customer's total spent and order count, "has the customer bought this product" checks, paid checks and downloads: an archived completed order counts as completed, an archived cancelled or refunded order counts as cancelled or refunded.
+* **Personal data retention** (Settings, Accounts and Privacy) trashes archived cancelled orders and anonymises archived completed and refunded orders on the same schedule as the others.
+
+= What still differs =
+
+* Code that asks for orders of one exact status (the REST API with `status=completed`, another plugin's `wc_get_orders()` by status) does not get archived orders, and reads `shelved`, `shelved-cancel` or `shelved-refund` as their status. WooCommerce's own lists above are covered; a plugin's own query is not.
+* Moving an order into or out of Archived from the order screen's status field or through the REST API is an ordinary WooCommerce status change: hooks fire, and Archived to Completed sends the "Completed order" email and stamps a new completed date. Use the bulk actions to stay silent.
+* The Analytics Orders report's advanced status filter lists "Archived" three times; no Analytics row ever has that status, so picking it matches nothing.
 
 = Where it works =
 
@@ -84,6 +91,11 @@ WooCommerce, Settings, Advanced, Order archive. The Plugins screen links there a
 4. In My account an archived order keeps its normal status.
 
 == Changelog ==
+
+= 0.1.2 =
+* Personal data retention trashes and anonymises archived orders like the status they came from.
+* Analytics settings no longer list the archive statuses among excluded and actionable statuses.
+* Readme: what still differs.
 
 = 0.1.1 =
 * One archive status per status an order is archived from (completed, cancelled, refunded), shown as one "Archived" view, so the legacy Reports screen, total spent, order count and bought-product checks count an archived order like the status it came from. 0.1.0 archives are moved over on update.

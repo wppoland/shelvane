@@ -45,6 +45,10 @@ final class Archive
         add_filter('woocommerce_order_is_paid_statuses', [self::class, 'withTwins']);
         add_filter('woocommerce_reports_order_statuses', [self::class, 'withTwins']);
         add_filter('woocommerce_reports_get_order_report_data_args', [self::class, 'reportArgs']);
+        // Personal data retention trashes or anonymises by one status; the archived orders of that status go too.
+        foreach (['woocommerce_trash_cancelled_orders_query_args', 'woocommerce_anonymize_refunded_orders_query_args', 'woocommerce_anonymize_completed_orders_query_args'] as $hook) {
+            add_filter($hook, [self::class, 'retentionArgs']);
+        }
 
         // Analytics stores the status the order had before it was archived.
         add_filter('woocommerce_analytics_update_order_stats_data', [self::class, 'statsData'], 10, 2);
@@ -115,6 +119,18 @@ final class Archive
                     $args[$key] = Selection::withTwins($args[$key]);
                 }
             }
+        }
+        return $args;
+    }
+
+    /**
+     * @param mixed $args wc_get_orders() arguments of a retention job.
+     * @return mixed
+     */
+    public static function retentionArgs(mixed $args): mixed
+    {
+        if (is_array($args) && ! empty($args['status'])) {
+            $args['status'] = Selection::withTwins((array) $args['status']);
         }
         return $args;
     }
