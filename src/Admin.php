@@ -42,6 +42,26 @@ final class Admin
         add_filter('wp_count_posts', [self::class, 'postCounts'], 10, 2);
         add_filter('request', [self::class, 'postRequest']);
         add_action('admin_enqueue_scripts', [self::class, 'statusField']);
+
+        // Analytics rows never hold an archive status, so the excluded and actionable status settings leave them out.
+        add_filter('woocommerce_settings-wc_admin', [self::class, 'analyticsSettings'], 20);
+    }
+
+    /**
+     * @param mixed $settings Analytics settings fields.
+     * @return mixed
+     */
+    public static function analyticsSettings(mixed $settings): mixed
+    {
+        if (! is_array($settings)) {
+            return $settings;
+        }
+        foreach ($settings as $i => $field) {
+            if (is_array($field) && isset($field['options']) && is_array($field['options']) && in_array($field['id'] ?? '', ['woocommerce_excluded_report_order_statuses', 'woocommerce_actionable_order_statuses'], true)) {
+                $settings[$i]['options'] = array_diff_key($field['options'], array_flip(array_values(Selection::TWINS)));
+            }
+        }
+        return $settings;
     }
 
     private static string $basename = '';

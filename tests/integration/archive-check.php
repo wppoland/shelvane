@@ -159,6 +159,17 @@ $statsStatus($control->get_id());
 $revBefore    = $revenue();
 $legacyBefore = $legacy();
 
+// Prime the caches a site would hold, so the reads after each write prove they were cleared.
+$primed = static function () use ($oldDone): array {
+    return [
+        'count'  => (int) (OrderUtil::get_count_for_type('shop_order')['wc-completed'] ?? 0),
+        'listed' => in_array($oldDone->get_id(), wc_get_orders(['status' => ['completed'], 'limit' => -1, 'return' => 'ids']), true),
+        'status' => wc_get_order($oldDone->get_id())->get_status(),
+    ];
+};
+$warm = $primed();
+$check('control: primed caches see the completed order', $warm['listed'] && $warm['status'] === 'completed' && $warm['count'] >= 1);
+
 // Manual archive, the bulk action's path.
 $mail                      = $mailCount();
 $notesBefore               = count(wc_get_order_notes(['order_id' => $oldDone->get_id()]));
@@ -174,7 +185,8 @@ if ($shelvane_hpos && get_option('woocommerce_custom_orders_table_data_sync_enab
     $check('posts sync copy has the same status', get_post_status($oldDone->get_id()) === 'wc-shelved');
 }
 $check('order note written', count(wc_get_order_notes(['order_id' => $oldDone->get_id()])) === $notesBefore + 1);
-$check('loaded again, the order reads the archive status', wc_get_order($oldDone->get_id())->get_status() === Selection::STATUS);
+$cold = $primed();
+$check('after archive, primed caches are cleared (count, list, order object)', $cold['count'] === $warm['count'] - 1 && ! $cold['listed'] && $cold['status'] === Selection::STATUS);
 $check('Analytics row untouched by the archive (no resync)', $statsStatus($oldDone->get_id(), false) === 'wc-completed' && (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}wc_order_stats") === $statsRows);
 
 // The "All" view and the one "Archived" view.
@@ -189,6 +201,8 @@ $archived = wc_get_orders(['status' => $view['status'], 'limit' => -1, 'return' 
 $check('Archived view query lists all three', in_array($oldDone->get_id(), $archived, true) && in_array($oldCancelled->get_id(), $archived, true) && in_array($fullRefunded->get_id(), $archived, true));
 $check('classic screen request widens the same way', count((array) Admin::postRequest(['post_type' => 'shop_order', 'post_status' => 'wc-shelved'])['post_status']) === 3);
 $check('Archived view count sums all three', Admin::viewCount(0, ['wc-shelved']) === Archive::count() && Archive::count() >= 3);
+$fields = Admin::analyticsSettings([['id' => 'woocommerce_excluded_report_order_statuses', 'options' => ['completed' => 'Completed', 'shelved' => 'Archived', 'shelved-cancel' => 'Archived', 'shelved-refund' => 'Archived']]]);
+$check('Analytics excluded-status setting lists no archive status', array_keys($fields[0]['options']) === ['completed']);
 $mine = wc_get_orders(['customer' => 1, 'limit' => -1, 'return' => 'ids']);
 $check('My account query still returns archived orders', in_array($oldDone->get_id(), $mine, true) && in_array($oldCancelled->get_id(), $mine, true));
 
@@ -222,6 +236,11 @@ ob_start();
 Archive::accountColumn(wc_get_order($oldDone->get_id()));
 $check('My account column says Completed', trim((string) ob_get_clean()) === wc_get_order_status_name('completed'));
 Archive::restore(wc_get_order($refunded->get_id()), true);
+
+$retention = apply_filters('woocommerce_trash_cancelled_orders_query_args', ['status' => 'wc-cancelled', 'type' => 'shop_order']);
+$check('retention: trashing cancelled orders also takes archived cancelled ones', in_array('wc-shelved-cancel', (array) $retention['status'], true) && in_array('wc-cancelled', (array) $retention['status'], true));
+$retention = apply_filters('woocommerce_anonymize_completed_orders_query_args', ['status' => 'wc-completed', 'type' => 'shop_order', 'anonymized' => false, 'limit' => -1, 'return' => 'ids']);
+$check('retention: anonymising completed orders finds the archived completed one', in_array($oldDone->get_id(), wc_get_orders($retention), true));
 
 // Restore.
 $mail                      = $mailCount();
@@ -282,10 +301,30 @@ $check('no mail on auto-archive', $mailCount() === $mail);
 $note = wc_get_order_notes(['order_id' => $oldDone->get_id(), 'limit' => 1]);
 $check('order note records the archive', $note !== [] && str_contains($note[0]->content, 'Archived'));
 
+// The "Restore every archived order" button's batch: one order of each archive status.
+Archive::archive(wc_get_order($fullRefunded->get_id()), true);
+$cancelled = wc_get_order($oldCancelled->get_id());
+if ($cancelled->get_status() !== 'shelved-cancel') {
+    Archive::archive($cancelled, true);
+}
+$GLOBALS['shelvane_hooks'] = [];
+Archive::batch('restore');
+$check('restore-all batch brings back completed, cancelled and refunded', wc_get_order($oldDone->get_id())->get_status() === 'completed'
+    && wc_get_order($oldCancelled->get_id())->get_status() === 'cancelled' && wc_get_order($fullRefunded->get_id())->get_status() === 'refunded');
+$check(sprintf('restore-all batch fires no status hook (%s)', wp_json_encode($GLOBALS['shelvane_hooks'])), $hooks() === 0);
+$check('restore-all batch keeps the completed date', wc_get_order($oldDone->get_id())->get_date_completed()->getTimestamp() === $doneDate->getTimestamp());
+$warm = $primed();
+Archive::archive(wc_get_order($oldDone->get_id()), true);
+Archive::archive(wc_get_order($oldCancelled->get_id()), true);
+wc_get_order($open->get_id())->update_status('shelved');
+
 // Deactivation restores everything, silently, and turns auto-archive off.
 Archive::archive(wc_get_order($fullRefunded->get_id()), true);
+wc_get_order($oldDone->get_id());
+OrderUtil::get_count_for_type('shop_order');
 $GLOBALS['shelvane_hooks'] = [];
 do_action('deactivate_shelvane/shelvane.php', false);
+$check('after deactivation, primed caches are cleared', $primed() === $warm);
 $left = (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_type = 'shop_order' AND post_status IN $twins");
 if ($wpdb->get_var("SHOW TABLES LIKE '{$wpdb->prefix}wc_orders'")) {
     $left += (int) $wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}wc_orders WHERE status IN $twins");
