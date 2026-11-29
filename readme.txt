@@ -4,7 +4,7 @@ Tags: woocommerce, orders, archive, order status, order management
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.1.0
+Stable tag: 0.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -19,9 +19,10 @@ After a few years a shop has thousands of completed orders, and the "All" view o
 * **Archived order status.** Archived orders are left out of the "All" view and get their own "Archived" link with a count above the orders list, on the HPOS orders screen and on the classic one.
 * **Archive and Restore in Bulk actions.** Select orders and pick "Archive". Only completed, cancelled and refunded orders are archived; the rest are skipped and the notice says how many. "Restore from the archive" puts back the status each order had before, which Shelvane keeps in the order's meta.
 * **Auto-archive, off by default.** Once a day, orders placed more than N days ago (365 by default, at least 30) with the statuses you pick (completed by default, optionally cancelled and refunded) are archived. The job runs in Action Scheduler, 200 orders per run, and queues the next run while there are more.
-* **No emails.** Archiving and restoring send nothing to the customer or the shop. Restoring to completed does not send "Completed order" again and keeps the original completed date.
+* **Not a status change for other code.** Archiving and restoring write the status straight to the order tables (HPOS and the classic posts table alike). No status hook fires, the order is not saved, so no email, webhook, stock change, ERP sync or other plugin reacts, and the completed date, modified date and Analytics row stay as they were. A developer filter turns the hooks back on (see the FAQ).
 * **The customer sees the status the order had.** In My account an archived order still appears, labelled "Completed" (or "Cancelled", "Refunded"), and downloads of an archived completed order keep working.
 * **An order note** records each archive and restore.
+* **Deactivating restores every order.** Before you deactivate, the Plugins screen says how many archived orders will be restored. Deactivation then puts each one back to its previous status in SQL batches of 500 (no hooks, no emails; 5 000 orders took about 2 seconds in a test) and turns auto-archive off. Reactivating Shelvane archives nothing again: turn auto-archive back on or archive by hand.
 
 = What WooCommerce already does (checked in WooCommerce 11.3.1) =
 
@@ -33,8 +34,10 @@ WooCommerce has no status that is kept out of the "All" view by default and no w
 
 = Reports and Analytics =
 
-* **WooCommerce Analytics** stores an archived order with the status it had before. An archived completed order counts as completed revenue, an archived cancelled order stays excluded as cancelled, so totals and the status filters do not change when you archive or restore. Refunds of an archived order keep the parent's previous status too.
-* **The legacy Reports screen** and other code that lists "paid" statuses directly (for example the customer's total spent) does not include Archived, because one list cannot tell an archived completed order from an archived cancelled one. Single order checks (is the order paid, may the customer download) use the previous status.
+An archived order counts everywhere exactly as the status it was archived from. Shelvane has one archive status per archivable status (completed, cancelled, refunded), all shown as "Archived" in one view, and adds each one wherever WooCommerce lists the status it stands for:
+
+* **WooCommerce Analytics** stores an archived order with the status it had before. Totals and the status filters do not change when you archive or restore, refunds of an archived order included.
+* **The legacy Reports screen**, the dashboard widget, the customer's total spent and order count, "has the customer bought this product" checks, paid checks and downloads: an archived completed order counts as completed, an archived cancelled or refunded order counts as cancelled or refunded.
 
 = Where it works =
 
@@ -43,7 +46,7 @@ WooCommerce has no status that is kept out of the "All" view by default and no w
 
 = Before you remove the plugin =
 
-WooCommerce does not list orders with a status it does not know. While Shelvane is inactive, archived orders are hidden from the orders screens, though still in the database and still opening from their own link. Settings, Order archive has a "Restore every archived order" button that restores them in the background, 200 at a time, and turns auto-archive off. Deactivating and deleting the plugin never changes any order.
+Nothing to do: deactivating restores every archived order, as above. Settings, Order archive also has a "Restore every archived order" button that restores them in the background, 200 at a time, without deactivating. Deleting the plugin removes its settings only.
 
 == Installation ==
 
@@ -59,7 +62,7 @@ No. Only the status changes. The order stays in the same table with all its data
 
 = Can I archive a processing or on-hold order? =
 
-Not with the bulk action or auto-archive: open orders are skipped, so nothing waiting for work disappears from view. The Archived status is also listed in the order screen's status field, and an order archived from there is restored to the status it had.
+No: open orders are skipped, so nothing waiting for work disappears from view. The order screen's status field offers "Archived" only on completed, cancelled and refunded orders. Code that sets an archive status through the REST API on another status is kept: Shelvane stores that status and restores to it.
 
 = Which date does auto-archive use? =
 
@@ -67,7 +70,7 @@ The date the order was placed. Cancelled and refunded orders have no completed d
 
 = Does the customer get an email? =
 
-No, neither on archive nor on restore. Other plugins that act on a status change still see it, as with any status change made in WooCommerce.
+No, neither on archive nor on restore, and no other plugin sees a status change either. To let other code react, return true from the `shelvane/fire_status_hooks` filter (it receives the order): archive and restore then run as ordinary WooCommerce status changes, still without WooCommerce emails, and webhooks on order.updated fire.
 
 = Where are the settings? =
 
@@ -81,6 +84,11 @@ WooCommerce, Settings, Advanced, Order archive. The Plugins screen links there a
 4. In My account an archived order keeps its normal status.
 
 == Changelog ==
+
+= 0.1.1 =
+* One archive status per status an order is archived from (completed, cancelled, refunded), shown as one "Archived" view, so the legacy Reports screen, total spent, order count and bought-product checks count an archived order like the status it came from. 0.1.0 archives are moved over on update.
+* Archive and restore no longer fire status hooks or save the order: no webhooks, ERP syncs or emails. Filter `shelvane/fire_status_hooks` opts back in.
+* Deactivation restores every archived order in SQL batches and turns auto-archive off; the Plugins screen shows how many orders it will restore.
 
 = 0.1.0 =
 * Archived order status kept out of the "All" view, bulk archive and restore, optional daily auto-archive in batches of 200, previous status kept for Analytics and the customer.

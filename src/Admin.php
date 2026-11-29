@@ -33,6 +33,112 @@ final class Admin
         add_filter('woocommerce_get_settings_advanced', [self::class, 'settings'], 10, 2);
         add_action('admin_post_shelvane_restore_all', [self::class, 'restoreAll']);
         add_filter('plugin_action_links_' . $basename, [self::class, 'actionLinks']);
+        add_filter('plugin_row_meta', [self::class, 'rowMeta'], 10, 2);
+        self::$basename = $basename;
+
+        // One "Archived" view for the three archive statuses: summed count, widened query, on both order screens.
+        add_filter('woocommerce_shop_order_list_table_order_count', [self::class, 'viewCount'], 10, 2);
+        add_filter('woocommerce_order_list_table_prepare_items_query_args', [self::class, 'viewQuery']);
+        add_filter('wp_count_posts', [self::class, 'postCounts'], 10, 2);
+        add_filter('request', [self::class, 'postRequest']);
+        add_action('admin_enqueue_scripts', [self::class, 'statusField']);
+    }
+
+    private static string $basename = '';
+
+    /**
+     * @param mixed $count  Count for the view.
+     * @param mixed $status Statuses the view counts.
+     */
+    public static function viewCount(mixed $count, mixed $status): int
+    {
+        if ((array) $status !== ['wc-' . Selection::STATUS]) {
+            return (int) $count;
+        }
+        return Archive::count();
+    }
+
+    /**
+     * @param array<string, mixed> $args Order query of the HPOS list.
+     * @return array<string, mixed>
+     */
+    public static function viewQuery(array $args): array
+    {
+        if (isset($args['status']) && (array) $args['status'] === ['wc-' . Selection::STATUS]) {
+            $args['status'] = array_map(static fn(string $t): string => 'wc-' . $t, array_values(Selection::TWINS));
+        }
+        return $args;
+    }
+
+    /** Classic orders screen: the Archived link counts all three archive statuses (the All count stays the same). */
+    public static function postCounts(mixed $counts, mixed $type): mixed
+    {
+        if ($type !== 'shop_order' || ! is_object($counts) || ! function_exists('get_current_screen') || get_current_screen()?->id !== 'edit-shop_order') {
+            return $counts;
+        }
+        $counts = clone $counts;
+        foreach (Selection::TWINS as $twin) {
+            if ($twin !== Selection::STATUS && isset($counts->{'wc-' . $twin})) {
+                $counts->{'wc-' . Selection::STATUS} = (int) ($counts->{'wc-' . Selection::STATUS} ?? 0) + (int) $counts->{'wc-' . $twin};
+                $counts->{'wc-' . $twin}             = 0;
+            }
+        }
+        return $counts;
+    }
+
+    /**
+     * @param array<string, mixed> $vars Main query vars of the classic orders screen.
+     * @return array<string, mixed>
+     */
+    public static function postRequest(array $vars): array
+    {
+        if (($vars['post_type'] ?? '') === 'shop_order' && ($vars['post_status'] ?? '') === 'wc-' . Selection::STATUS) {
+            $vars['post_status'] = array_map(static fn(string $t): string => 'wc-' . $t, array_values(Selection::TWINS));
+        }
+        return $vars;
+    }
+
+    /**
+     * Order screen status field: of the three "Archived" options keep only the one that fits the order's status, so
+     * an open order is never offered one and an archived order keeps its own.
+     */
+    public static function statusField(): void
+    {
+        $screen = get_current_screen();
+        if ($screen === null || ! in_array($screen->id, ['shop_order', 'woocommerce_page_wc-orders'], true)) {
+            return;
+        }
+        $map = [];
+        foreach (Selection::TWINS as $from => $twin) {
+            $map['wc-' . $from] = 'wc-' . $twin;
+            $map['wc-' . $twin] = 'wc-' . $twin;
+        }
+        wp_add_inline_script(
+            'wc-enhanced-select',
+            'jQuery(function(){var s=document.querySelector("select#order_status");if(!s){return;}var m=' . wp_json_encode($map) . ',t=' . wp_json_encode(array_values(array_unique($map))) . ',k=m[s.value];'
+            . 'Array.prototype.slice.call(s.options).forEach(function(o){if(t.indexOf(o.value)>-1&&o.value!==k){o.remove();}});});',
+            'before'
+        );
+    }
+
+    /**
+     * Plugins screen: says before deactivation how many orders it will restore.
+     *
+     * @param array<string> $meta Row meta.
+     * @param mixed         $file Plugin file.
+     * @return array<string>
+     */
+    public static function rowMeta(array $meta, mixed $file): array
+    {
+        if ($file !== self::$basename || ! current_user_can('manage_woocommerce')) {
+            return $meta;
+        }
+        $count = Archive::count();
+        if ($count > 0) {
+            /* translators: %s: number of orders */
+            $meta[] = '<strong>' . esc_html(sprintf(_n('Deactivating restores %s archived order to its previous status.', 'Deactivating restores %s archived orders to their previous status.', $count, 'shelvane'), number_format_i18n($count))) . '</strong>';
+        }
+        return $meta;
     }
 
     /**
@@ -179,7 +285,7 @@ final class Admin
                 'title' => __('Before you remove the plugin', 'shelvane'),
                 'type'  => 'title',
                 'id'    => 'shelvane_restore',
-                'desc'  => __('WooCommerce does not list orders with a status it does not know, so archived orders are hidden while Shelvane is inactive. Nothing is deleted.', 'shelvane')
+                'desc'  => __('Deactivating Shelvane restores every archived order to its previous status and turns auto-archive off; reactivating it archives nothing again. To restore them without deactivating, use this button.', 'shelvane')
                     . ' <a class="button" href="' . esc_url($restore) . '">' . esc_html__('Restore every archived order', 'shelvane') . '</a>',
             ],
             ['type' => 'sectionend', 'id' => 'shelvane_restore'],

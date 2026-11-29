@@ -16,14 +16,23 @@ defined('ABSPATH') || exit;
 
 final class Selection
 {
-    /** The order status, stored with the wc- prefix in a varchar(20) column. */
+    /** The archive status of completed orders, and the slug of the one "Archived" view. Stored with wc- in a varchar(20) column. */
     public const STATUS = 'shelved';
+
+    /**
+     * One archive status per archivable status, so every list of statuses WooCommerce reads (paid, legacy reports,
+     * refund parents) can take an archived order exactly where it took the original one.
+     */
+    public const TWINS = ['completed' => self::STATUS, 'cancelled' => 'shelved-cancel', 'refunded' => 'shelved-refund'];
 
     /** Order meta holding the status the order had before it was archived. */
     public const FROM_META = '_shelvane_from';
 
     /** Statuses an order may be archived from. */
     public const ARCHIVABLE = ['completed', 'cancelled', 'refunded'];
+
+    /** Rows one SQL batch changes on deactivation and migration. */
+    public const SQL_LIMIT = 500;
 
     /** Orders changed per batch. */
     public const LIMIT = 200;
@@ -65,7 +74,7 @@ final class Selection
     {
         return [
             'type'    => 'shop_order',
-            'status'  => [self::STATUS],
+            'status'  => array_values(self::TWINS),
             'limit'   => self::LIMIT,
             'orderby' => 'ID',
             'order'   => 'ASC',
@@ -73,15 +82,48 @@ final class Selection
         ];
     }
 
+    /** The archive status for an order now in $status, or null when that status is not archivable. */
+    public static function twinFor(string $status): ?string
+    {
+        return self::TWINS[self::unprefix($status)] ?? null;
+    }
+
+    public static function isTwin(string $status): bool
+    {
+        return in_array(self::unprefix($status), self::TWINS, true);
+    }
+
     /**
-     * The status an archived order goes back to: the stored one when it is still registered, else completed.
+     * A status list with the archive status of every listed status added, keeping the list's wc- form.
+     *
+     * @param array<mixed> $statuses Status slugs, with or without wc- prefix.
+     * @return array<mixed>
+     */
+    public static function withTwins(array $statuses): array
+    {
+        foreach ($statuses as $status) {
+            $twin = is_string($status) ? self::twinFor($status) : null;
+            if ($twin !== null) {
+                $statuses[] = (str_starts_with($status, 'wc-') ? 'wc-' : '') . $twin;
+            }
+        }
+        return array_values(array_unique($statuses));
+    }
+
+    /**
+     * The status an archived order goes back to: the stored one when it is still registered (an order put into an
+     * archive status from another status through the REST API), else the status its archive status stands for.
      *
      * @param array<string> $registered Registered status keys, as wc_get_order_statuses() returns them.
      */
-    public static function restoreTo(string $stored, array $registered): string
+    public static function restoreTo(string $stored, array $registered, string $archived = self::STATUS): string
     {
         $stored = self::unprefix($stored);
-        return $stored !== '' && $stored !== self::STATUS && in_array('wc-' . $stored, $registered, true) ? $stored : 'completed';
+        if ($stored !== '' && ! self::isTwin($stored) && in_array('wc-' . $stored, $registered, true)) {
+            return $stored;
+        }
+        $source = array_search(self::unprefix($archived), self::TWINS, true);
+        return is_string($source) ? $source : 'completed';
     }
 
     public static function unprefix(string $status): string
