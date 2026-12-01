@@ -4,7 +4,7 @@ Tags: woocommerce, orders, archive, order status, order management
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.1.2
+Stable tag: 0.1.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -91,6 +91,9 @@ WooCommerce, Settings, Advanced, Order archive. The Plugins screen links there a
 4. In My account an archived order keeps its normal status.
 
 == Changelog ==
+
+= 0.1.3 =
+* Packaging: local session notes and agent config are excluded from the plugin zip.
 
 = 0.1.2 =
 * Personal data retention trashes and anonymises archived orders like the status they came from.
