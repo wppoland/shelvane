@@ -3,7 +3,7 @@
  * Plugin Name:       Shelvane - Order Archive for WooCommerce
  * Plugin URI:        https://plogins.com/shelvane/
  * Description:       Archive old orders without deleting them: an Archived status kept out of the "All" orders view, bulk archive and restore, and an optional daily auto-archive.
- * Version:           0.1.2
+ * Version:           0.1.3
  * Requires at least: 6.5
  * Requires PHP:      8.1
  * Requires Plugins:  woocommerce
@@ -26,7 +26,7 @@ namespace Shelvane;
 
 defined('ABSPATH') || exit;
 
-const VERSION = '0.1.2';
+const VERSION = '0.1.3';
 
 require_once __DIR__ . '/src/Selection.php';
 require_once __DIR__ . '/src/Archive.php';
