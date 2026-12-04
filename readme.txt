@@ -90,6 +90,12 @@ WooCommerce, Settings, Advanced, Order archive. The Plugins screen links there a
 3. Settings: auto-archive by age and status, and restoring every archived order.
 4. In My account an archived order keeps its normal status.
 
+== Privacy ==
+
+Shelvane stores its settings in your WordPress database and changes the status of old orders to an archive status without moving or copying order data; it sets no cookies and sends nothing off-site.
+
+Full details: [plogins.com/shelvane/privacy/](https://plogins.com/shelvane/privacy/)
+
 == Changelog ==
 
 = 0.1.3 =

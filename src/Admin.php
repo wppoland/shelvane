@@ -29,6 +29,7 @@ final class Admin
             add_filter('handle_bulk_actions-' . $screen, [self::class, 'handleBulk'], 10, 3);
         }
         add_action('admin_notices', [self::class, 'notice']);
+        add_action('admin_init', [self::class, 'privacyPolicyContent']);
         add_filter('woocommerce_get_sections_advanced', [self::class, 'section']);
         add_filter('woocommerce_get_settings_advanced', [self::class, 'settings'], 10, 2);
         add_action('admin_post_shelvane_restore_all', [self::class, 'restoreAll']);
@@ -352,5 +353,22 @@ final class Admin
         return OrderUtil::custom_orders_table_usage_is_enabled()
             ? admin_url('admin.php?page=wc-orders&status=' . $status)
             : admin_url('edit.php?post_status=' . $status . '&post_type=shop_order');
+    }
+
+    /** Adds a pointer to the plugin's privacy notice to the Privacy Policy guide. */
+    public static function privacyPolicyContent(): void
+    {
+        if (! function_exists('wp_add_privacy_policy_content')) {
+            return;
+        }
+
+        wp_add_privacy_policy_content(
+            'Shelvane - Order Archive for WooCommerce',
+            wp_kses_post(wpautop(sprintf(
+                /* translators: %s: link to the privacy notice */
+                __('What this plugin stores and sends is described at %s.', 'shelvane'),
+                '<a href="https://plogins.com/shelvane/privacy/">plogins.com/shelvane/privacy/</a>',
+            ))),
+        );
     }
 }
