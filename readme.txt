@@ -4,7 +4,7 @@ Tags: woocommerce, orders, archive, order status, order management
 Requires at least: 6.5
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.1.3
+Stable tag: 0.1.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -92,11 +92,15 @@ WooCommerce, Settings, Advanced, Order archive. The Plugins screen links there a
 
 == Privacy ==
 
-Shelvane stores its settings in your WordPress database and changes the status of old orders to an archive status without moving or copying order data; it sets no cookies and sends nothing off-site.
+Shelvane stores its settings in your WordPress database and changes the status of old orders to an archive status without moving or copying order data; it sets no cookies and sends nothing off-site. Each archive or restore adds an order note, and a note written by an admin action is stored in the comments table with that admin's display name and email address as its author (automatic runs use "WooCommerce"). Notes stay on the order when you delete the plugin.
 
 Full details: [plogins.com/shelvane/privacy/](https://plogins.com/shelvane/privacy/)
 
 == Changelog ==
+
+= 0.1.4 =
+* Docs: the readme now says archive and restore order notes carry the acting admin's display name and email address.
+
 
 = 0.1.3 =
 * Packaging: local session notes and agent config are excluded from the plugin zip.
