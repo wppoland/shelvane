@@ -55,6 +55,8 @@ An archived order counts everywhere exactly as the status it was archived from. 
 
 Nothing to do: deactivating restores every archived order, as above. Settings, Order archive also has a "Restore every archived order" button that restores them in the background, 200 at a time, without deactivating. Deleting the plugin removes its settings only.
 
+Reporting a security issue: email security@wppoland.com, and under our [coordinated disclosure policy](https://plogins.com/security/) we acknowledge reports within 72 hours, assess within 5 working days, and aim to patch or withdraw a confirmed critical issue within 7 days. Security updates are provided for 5 years from the release of each major version.
+
 == Installation ==
 
 1. Upload the plugin to `/wp-content/plugins/shelvane`, or install it from Plugins, Add New.
